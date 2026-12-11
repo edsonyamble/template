@@ -1,19 +1,19 @@
-import { Field, ObjectType } from '@nestjs/graphql';
+import { Field, Float, Int, ObjectType } from '@nestjs/graphql';
 import { MonthlyStatModel } from './monthly-stat.model.js';
 import { TransactionModel } from './transaction.model.js';
 
 @ObjectType()
 export class AccountModel {
-  @Field()
+  @Field(() => Int)
   id!: number;
 
   @Field()
   currency!: string;
 
-  @Field()
+  @Field(() => Float)
   balance!: number;
 
-  @Field()
+  @Field(() => Float)
   available!: number;
 
   @Field(() => [TransactionModel])

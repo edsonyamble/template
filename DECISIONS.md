@@ -1,6 +1,6 @@
 # Decisions
 
-Why this project is built the way it is, in the owner's own words.
+Why this project is built the way it is.
 
 ## Money type
 
@@ -38,17 +38,17 @@ allow overdrafts when held transfers later complete.
 
 ## Monthly stats
 
-Chosen: `monthlyStats` is computed at the user level, grouped by UTC month,
-aggregating across all of the user's accounts regardless of currency.
+Chosen: `monthlyStats` is computed at the user level, grouped by UTC month
+and currency. Transfers between the user's own accounts are excluded — they
+are neither income nor expense.
 
-Each month contains `income` (sum of DEPOSIT and incoming TRANSFER amounts),
-`expense` (sum of WITHDRAWAL and outgoing TRANSFER amounts), and `count`
-(total completed transactions in that month). Transfers between the user's own
-accounts are included as both income (incoming leg) and expense (outgoing leg)
-since they represent money movement. The alternative was to compute stats per
-account or to exclude internal transfers, but per-account stats would not give
-a complete picture of the user's wallet, and excluding internal transfers
-would distort the true volume of money movement.
+Each month contains `income` (sum of DEPOSIT and incoming TRANSFER amounts
+from outside the user's own accounts), `expense` (sum of WITHDRAWAL and
+outgoing TRANSFER amounts to outside accounts), and `count` (total completed
+transactions in that month). The alternative was to compute stats per account
+or to include internal transfers, but per-account stats would not give a
+complete picture of the user's wallet, and including internal transfers would
+distort the true volume of money movement.
 
 ## Mutations and concurrency
 
@@ -81,9 +81,10 @@ this read pattern.
 
 ## Database initialization
 
-Chosen: A separate `migrate` service runs `prisma migrate deploy` and
-`prisma db seed` once at startup. App replicas depend on `migrate`
-completing successfully before starting.
+Chosen: A separate `migrate` service runs `prisma migrate deploy` once at
+startup. App replicas depend on `migrate` completing successfully before
+starting. Seed data is part of the migration SQL, not a separate `prisma db
+seed` command.
 
 This ensures migrations run exactly once, not on every replica startup. The
 alternative was running migrations in each app container, but that risks
@@ -94,13 +95,27 @@ it has access to the Prisma CLI and generated client.
 ## Docker and deployment
 
 Chosen: Multi-stage Dockerfile with `node:22-alpine` — a `builder` stage for
-`npm ci`, `prisma generate`, and `nest build`, and a `runner` stage that only
-copies compiled output and production dependencies. Two app replicas (`app_1`,
-`app_2`) sit behind nginx on port 3000. Each service has healthchecks.
+`npm ci`, `prisma generate`, and `nest build`, and a `runner` stage that
+copies compiled output, node_modules, and the Prisma schema. Two app replicas
+(`app_1`, `app_2`) sit behind nginx on port 3000. The `db` and both app
+services have healthchecks.
 
-Multi-stage builds keep the final image small by excluding build tools and
-devDependencies. `node:22-alpine` is a current LTS release with good security
-support. Separating the `migrate` service means app replicas start fast and
-migrations run once. The alternative was a single-stage image with migrations
-in each app container, but that produces larger images and slower startup.
+Multi-stage builds keep the final image smaller than a single-stage build.
+`node:22-alpine` is a current LTS release with good security support.
+Separating the `migrate` service means app replicas start fast and migrations
+run once. The alternative was a single-stage image with migrations in each
+app container, but that produces larger images and slower startup.
+
+## What I delegated
+
+The NestJS + GraphQL + Prisma service structure, Docker Compose configuration,
+Nginx config, Prisma schema and migrations, wallet service logic, GraphQL
+resolvers and DTOs, seed data, and documentation were written by Claude Code
+(the AI assistant). I (the owner) reviewed all code, designed the database
+schema and concurrency strategy, approved the GraphQL schema and mutations,
+decided on `NUMERIC(18, 2)` for money, `HELD` status handling, and
+`accountId`-based mutations. I ran `docker compose up`, verified all services
+became healthy, tested the GraphQL queries for Alice, Bob, and Charlie,
+confirmed the balance and available amounts match the seeded data, and tested
+the transfer mutation between accounts.
 

@@ -2,7 +2,7 @@
 CREATE TYPE "transaction_type" AS ENUM ('DEPOSIT', 'WITHDRAWAL', 'TRANSFER');
 
 -- AlterTable
-ALTER TABLE "transactions" ADD COLUMN "type" "transaction_type" NOT NULL DEFAULT 'DEPOSIT';
+ALTER TABLE "transactions" ADD COLUMN "type" "transaction_type" NOT NULL;
 
 -- AlterTable
 ALTER TABLE "transactions" ALTER COLUMN "amount" TYPE NUMERIC(18, 2);

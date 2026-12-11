@@ -1,4 +1,4 @@
-import { Field, ObjectType } from '@nestjs/graphql';
+import { Field, Float, Int, ObjectType } from '@nestjs/graphql';
 
 @ObjectType()
 export class MonthlyStatModel {
@@ -8,12 +8,12 @@ export class MonthlyStatModel {
   @Field()
   currency!: string;
 
-  @Field()
+  @Field(() => Float)
   income!: number;
 
-  @Field()
+  @Field(() => Float)
   expense!: number;
 
-  @Field()
+  @Field(() => Int)
   count!: number;
 }

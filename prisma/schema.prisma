@@ -23,7 +23,6 @@ model Account {
   outgoing Transaction[] @relation("from")
   incoming Transaction[] @relation("to")
 
-  @@unique([userId, currency])
   @@map("accounts")
 }
 
@@ -34,7 +33,7 @@ model Transaction {
   parentId      Int?              @map("parent_id")
   amount        Decimal           @db.Decimal(18, 2)
   type          TransactionType
-  status        TransactionStatus @default(COMPLETED)
+  status        TransactionStatus
   createdAt     DateTime          @map("created_at") @db.Timestamptz(3) @default(now())
   accountFrom   Account?          @relation("from", fields: [accountFromId], references: [id])
   accountTo     Account?          @relation("to", fields: [accountToId], references: [id])
