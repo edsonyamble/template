@@ -13,6 +13,30 @@ import type {
 
 type TransactionClient = Prisma.TransactionClient;
 
+const ACCOUNT_INCLUDE = {
+  incoming: {
+    where: { status: 'COMPLETED' },
+    orderBy: { createdAt: 'desc' },
+  },
+  outgoing: {
+    where: { status: { in: ['COMPLETED', 'HELD'] } },
+    orderBy: { createdAt: 'desc' },
+    include: { children: { select: { id: true } } },
+  },
+} satisfies Prisma.AccountInclude;
+
+type AccountWithTransactions = Prisma.AccountGetPayload<{
+  include: typeof ACCOUNT_INCLUDE;
+}>;
+
+type Money = Prisma.Decimal | number;
+
+// Amounts have 2 decimal places, so integer cents are exact in JS numbers.
+const toCents = (amount: Money): number => Math.round(Number(amount) * 100);
+const fromCents = (cents: number): number => cents / 100;
+const sumCents = (items: { amount: Money }[]): number =>
+  items.reduce((sum, t) => sum + toCents(t.amount), 0);
+
 @Injectable()
 export class WalletService {
   constructor(private readonly prisma: PrismaService) {}
@@ -22,16 +46,8 @@ export class WalletService {
       where: { name },
       include: {
         accounts: {
-          include: {
-            incoming: {
-              where: { status: 'COMPLETED' },
-              orderBy: { createdAt: 'desc' },
-            },
-            outgoing: {
-              where: { status: 'COMPLETED' },
-              orderBy: { createdAt: 'desc' },
-            },
-          },
+          include: ACCOUNT_INCLUDE,
+          orderBy: { id: 'asc' },
         },
       },
     });
@@ -43,17 +59,15 @@ export class WalletService {
     return {
       name: user.name,
       accounts: user.accounts.map((account) => this.toAccountModel(account)),
-      monthlyStats: this.buildUserMonthlyStats(user.accounts),
+      monthlyStats: this.buildMonthlyStats(user.accounts),
     };
   }
 
   async deposit(accountId: number, amount: number): Promise<AccountModel> {
-    if (amount <= 0) {
-      throw new BadRequestException('Amount must be positive');
-    }
+    this.assertAmount(amount);
 
     return this.prisma.$transaction(async (tx) => {
-      await this.lockAccountById(tx, accountId);
+      await this.lockAccounts(tx, [accountId]);
 
       await tx.transaction.create({
         data: {
@@ -69,15 +83,13 @@ export class WalletService {
   }
 
   async withdraw(accountId: number, amount: number): Promise<AccountModel> {
-    if (amount <= 0) {
-      throw new BadRequestException('Amount must be positive');
-    }
+    this.assertAmount(amount);
 
     return this.prisma.$transaction(async (tx) => {
-      await this.lockAccountById(tx, accountId);
-      const available = await this.computeAvailable(tx, accountId);
+      await this.lockAccounts(tx, [accountId]);
+      const available = await this.availableCents(tx, accountId);
 
-      if (available < amount) {
+      if (available < toCents(amount)) {
         throw new BadRequestException('Insufficient available funds');
       }
 
@@ -99,35 +111,26 @@ export class WalletService {
     toAccountId: number,
     amount: number,
   ): Promise<{ from: AccountModel; to: AccountModel }> {
-    if (amount <= 0) {
-      throw new BadRequestException('Amount must be positive');
-    }
+    this.assertAmount(amount);
 
     if (fromAccountId === toAccountId) {
       throw new BadRequestException('Cannot transfer to the same account');
     }
 
-    // Lock accounts in consistent order by id to prevent deadlocks.
-    const [firstId, secondId] =
-      fromAccountId < toAccountId
-        ? [fromAccountId, toAccountId]
-        : [toAccountId, fromAccountId];
-
     return this.prisma.$transaction(async (tx) => {
-      const first = await this.lockAccountById(tx, firstId);
-      const second = await this.lockAccountById(tx, secondId);
+      const currencies = await this.lockAccounts(tx, [
+        fromAccountId,
+        toAccountId,
+      ]);
 
-      const fromAccount = firstId === fromAccountId ? first : second;
-      const toAccount = firstId === toAccountId ? first : second;
-
-      if (fromAccount.currency !== toAccount.currency) {
+      if (currencies.get(fromAccountId) !== currencies.get(toAccountId)) {
         throw new BadRequestException(
           'Cannot transfer between accounts with different currencies',
         );
       }
 
-      const available = await this.computeAvailable(tx, fromAccountId);
-      if (available < amount) {
+      const available = await this.availableCents(tx, fromAccountId);
+      if (available < toCents(amount)) {
         throw new BadRequestException('Insufficient available funds');
       }
 
@@ -148,35 +151,44 @@ export class WalletService {
     });
   }
 
-  private async lockAccountById(
-    tx: TransactionClient,
-    accountId: number,
-  ): Promise<{
-    id: number;
-    userId: number;
-    currency: string;
-  }> {
-    const rows = await tx.$queryRaw<
-      { id: number; user_id: number; currency: string }[]
-    >`
-      SELECT id, user_id, currency
-      FROM accounts
-      WHERE id = ${accountId}
-      FOR UPDATE
-    `;
-
-    if (rows.length === 0) {
-      throw new NotFoundException(`Account ${accountId} not found`);
+  private assertAmount(amount: number): void {
+    const cents = amount * 100;
+    if (
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      Math.abs(cents - Math.round(cents)) > 1e-6
+    ) {
+      throw new BadRequestException(
+        'Amount must be positive with at most 2 decimal places',
+      );
     }
-
-    return {
-      id: rows[0].id,
-      userId: rows[0].user_id,
-      currency: rows[0].currency,
-    };
   }
 
-  private async computeAvailable(
+  // Locks are always taken in ascending id order, so two
+  // transfers between the same accounts cannot deadlock.
+  private async lockAccounts(
+    tx: TransactionClient,
+    ids: number[],
+  ): Promise<Map<number, string>> {
+    const currencies = new Map<number, string>();
+
+    for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
+      const rows = await tx.$queryRaw<{ currency: string }[]>`
+        SELECT currency FROM accounts WHERE id = ${id} FOR UPDATE
+      `;
+
+      if (rows.length === 0) {
+        throw new NotFoundException(`Account ${id} not found`);
+      }
+
+      currencies.set(id, rows[0].currency);
+    }
+
+    return currencies;
+  }
+
+  // A hold is open while it has no child transaction (capture or release).
+  private async availableCents(
     tx: TransactionClient,
     accountId: number,
   ): Promise<number> {
@@ -190,22 +202,20 @@ export class WalletService {
       _sum: { amount: true },
     });
 
-    const heldOutgoing = await tx.transaction.aggregate({
-      where: { accountFromId: accountId, status: 'HELD' },
+    const openHolds = await tx.transaction.aggregate({
+      where: {
+        accountFromId: accountId,
+        status: 'HELD',
+        children: { none: {} },
+      },
       _sum: { amount: true },
     });
 
-    const income = Number(
-      (incoming as { _sum: { amount: unknown } | null })._sum?.amount ?? 0,
+    return (
+      toCents(incoming._sum.amount ?? 0) -
+      toCents(outgoing._sum.amount ?? 0) -
+      toCents(openHolds._sum.amount ?? 0)
     );
-    const expense = Number(
-      (outgoing as { _sum: { amount: unknown } | null })._sum?.amount ?? 0,
-    );
-    const held = Number(
-      (heldOutgoing as { _sum: { amount: unknown } | null })._sum?.amount ?? 0,
-    );
-
-    return Math.round((income - expense - held) * 100) / 100;
   }
 
   private async getAccountModel(
@@ -214,175 +224,118 @@ export class WalletService {
   ): Promise<AccountModel> {
     const account = await tx.account.findUnique({
       where: { id: accountId },
-      include: {
-        incoming: {
-          where: { status: 'COMPLETED' },
-          orderBy: { createdAt: 'desc' },
-        },
-        outgoing: {
-          where: { status: 'COMPLETED' },
-          orderBy: { createdAt: 'desc' },
-        },
-      },
+      include: ACCOUNT_INCLUDE,
     });
 
     if (!account) {
-      throw new NotFoundException('Account not found');
+      throw new NotFoundException(`Account ${accountId} not found`);
     }
 
     return this.toAccountModel(account);
   }
 
-  private toAccountModel(account: {
-    id: number;
-    currency: string;
-    incoming: { id: number; amount: unknown; type: unknown; createdAt: Date }[];
-    outgoing: { id: number; amount: unknown; type: unknown; createdAt: Date }[];
-  }): AccountModel {
-    const balance =
-      Math.round(
-        (account.incoming.reduce((sum, t) => sum + Number(t.amount), 0) -
-          account.outgoing.reduce((sum, t) => sum + Number(t.amount), 0)) *
-          100,
-      ) / 100;
-
-    const allTransactions = [...account.incoming, ...account.outgoing].sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+  private toAccountModel(account: AccountWithTransactions): AccountModel {
+    const completedOut = account.outgoing.filter(
+      (t) => t.status === 'COMPLETED',
     );
+    const openHolds = account.outgoing.filter(
+      (t) => t.status === 'HELD' && t.children.length === 0,
+    );
+
+    const balanceCents = sumCents(account.incoming) - sumCents(completedOut);
+    const availableCents = balanceCents - sumCents(openHolds);
+
+    // Incoming amounts are positive, outgoing amounts are negative.
+    const transactions: {
+      id: number;
+      type: TransactionType;
+      amount: number;
+      createdAt: Date;
+    }[] = [
+      ...account.incoming.map((t) => ({
+        id: t.id,
+        type: t.type,
+        amount: fromCents(toCents(t.amount)),
+        createdAt: t.createdAt,
+      })),
+      ...completedOut.map((t) => ({
+        id: t.id,
+        type: t.type,
+        amount: -fromCents(toCents(t.amount)),
+        createdAt: t.createdAt,
+      })),
+    ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
     return {
       id: account.id,
       currency: account.currency,
-      balance,
-      available: balance,
-      transactions: allTransactions.map((t) => ({
-        id: t.id,
-        type: t.type as TransactionType,
-        amount: Number(t.amount),
-        createdAt: t.createdAt,
-      })),
-      monthlyStats: this.buildMonthlyStats(account.incoming, account.outgoing),
+      balance: fromCents(balanceCents),
+      available: fromCents(availableCents),
+      transactions,
+      monthlyStats: this.buildMonthlyStats([account]),
     };
   }
 
-  private buildUserMonthlyStats(
-    accounts: {
-      currency: string;
-      incoming: { amount: unknown; createdAt: Date }[];
-      outgoing: { amount: unknown; createdAt: Date }[];
-    }[],
+  // Grouped by UTC month and currency. Transfers between the user's own
+  // accounts are skipped: they are neither income nor expense.
+  private buildMonthlyStats(
+    accounts: AccountWithTransactions[],
   ): MonthlyStatModel[] {
+    const ownIds = new Set(accounts.map((a) => a.id));
     const stats = new Map<
       string,
-      Map<string, { income: number; expense: number; count: number }>
+      {
+        month: string;
+        currency: string;
+        income: number;
+        expense: number;
+        count: number;
+      }
     >();
 
     const add = (
-      currencyMap: Map<
-        string,
-        { income: number; expense: number; count: number }
-      >,
-      month: string,
-      key: 'income' | 'expense',
-      amount: number,
-    ) => {
-      const current = currencyMap.get(month) ?? {
+      currency: string,
+      date: Date,
+      kind: 'income' | 'expense',
+      amount: Money,
+    ): void => {
+      const month = date.toISOString().slice(0, 7);
+      const key = `${month}|${currency}`;
+      const entry = stats.get(key) ?? {
+        month,
+        currency,
         income: 0,
         expense: 0,
         count: 0,
       };
-      current[key] = Math.round((current[key] + amount) * 100) / 100;
-      current.count += 1;
-      currencyMap.set(month, current);
+      entry[kind] += toCents(amount);
+      entry.count += 1;
+      stats.set(key, entry);
     };
 
     for (const account of accounts) {
-      const currency = account.currency;
-      if (!stats.has(currency)) {
-        stats.set(currency, new Map());
-      }
-      const currencyMap = stats.get(currency)!;
-
-      for (const tx of account.incoming) {
-        const month = this.toMonth(tx.createdAt);
-        add(currencyMap, month, 'income', Number(tx.amount));
+      for (const t of account.incoming) {
+        if (t.accountFromId !== null && ownIds.has(t.accountFromId)) continue;
+        add(account.currency, t.createdAt, 'income', t.amount);
       }
 
-      for (const tx of account.outgoing) {
-        const month = this.toMonth(tx.createdAt);
-        add(currencyMap, month, 'expense', Number(tx.amount));
+      for (const t of account.outgoing) {
+        if (t.status !== 'COMPLETED') continue;
+        if (t.accountToId !== null && ownIds.has(t.accountToId)) continue;
+        add(account.currency, t.createdAt, 'expense', t.amount);
       }
     }
 
-    const allStats = new Map<
-      string,
-      { income: number; expense: number; count: number }
-    >();
-    for (const currencyMap of stats.values()) {
-      for (const [month, values] of currencyMap) {
-        const current = allStats.get(month) ?? {
-          income: 0,
-          expense: 0,
-          count: 0,
-        };
-        current.income =
-          Math.round((current.income + values.income) * 100) / 100;
-        current.expense =
-          Math.round((current.expense + values.expense) * 100) / 100;
-        current.count += values.count;
-        allStats.set(month, current);
-      }
-    }
-
-    return Array.from(allStats.entries())
-      .sort(([a], [b]) => b.localeCompare(a))
-      .map(([month, values]) => ({
-        month,
-        income: values.income,
-        expense: values.expense,
-        count: values.count,
+    return [...stats.values()]
+      .sort(
+        (a, b) =>
+          b.month.localeCompare(a.month) ||
+          a.currency.localeCompare(b.currency),
+      )
+      .map((s) => ({
+        ...s,
+        income: fromCents(s.income),
+        expense: fromCents(s.expense),
       }));
-  }
-
-  private buildMonthlyStats(
-    incoming: { amount: unknown; createdAt: Date }[],
-    outgoing: { amount: unknown; createdAt: Date }[],
-  ): MonthlyStatModel[] {
-    const stats = new Map<
-      string,
-      { income: number; expense: number; count: number }
-    >();
-
-    const add = (month: string, key: 'income' | 'expense', amount: number) => {
-      const current = stats.get(month) ?? { income: 0, expense: 0, count: 0 };
-      current[key] = Math.round((current[key] + amount) * 100) / 100;
-      current.count += 1;
-      stats.set(month, current);
-    };
-
-    for (const tx of incoming) {
-      const month = this.toMonth(tx.createdAt);
-      add(month, 'income', Number(tx.amount));
-    }
-
-    for (const tx of outgoing) {
-      const month = this.toMonth(tx.createdAt);
-      add(month, 'expense', Number(tx.amount));
-    }
-
-    return Array.from(stats.entries())
-      .sort(([a], [b]) => b.localeCompare(a))
-      .map(([month, values]) => ({
-        month,
-        income: values.income,
-        expense: values.expense,
-        count: values.count,
-      }));
-  }
-
-  private toMonth(date: Date): string {
-    const year = date.getUTCFullYear();
-    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-    return `${year}-${month}`;
   }
 }

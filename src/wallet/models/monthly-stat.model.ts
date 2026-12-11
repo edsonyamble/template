@@ -6,6 +6,9 @@ export class MonthlyStatModel {
   month!: string;
 
   @Field()
+  currency!: string;
+
+  @Field()
   income!: number;
 
   @Field()

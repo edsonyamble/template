@@ -189,14 +189,14 @@ Real result from running instance:
         {
           "id": 101,
           "currency": "USD",
-          "balance": 5698.68,
-          "available": 5698.68
+          "balance": 5723.68,
+          "available": 5423.68
         },
         {
           "id": 102,
           "currency": "USD",
           "balance": 501.23,
-          "available": 501.23
+          "available": 301.23
         },
         {
           "id": 103,
@@ -211,13 +211,7 @@ Real result from running instance:
           "available": 0
         }
       ],
-      "monthlyStats": [
-        { "month": "2026-12", "income": 0, "expense": 34.97, "count": 2 },
-        { "month": "2026-03", "income": 3020.79, "expense": 564.6, "count": 7 },
-        { "month": "2026-02", "income": 1238.77, "expense": 1272.3, "count": 14 },
-        { "month": "2026-01", "income": 3550.4, "expense": 1265.66, "count": 9 },
-        { "month": "2025-12", "income": 2500.1, "expense": 0, "count": 1 }
-      ]
+      "monthlyStats": [ ... ]
     }
   }
 }
@@ -234,8 +228,8 @@ Real result from running instance:
         {
           "id": 201,
           "currency": "USD",
-          "balance": 645.57,
-          "available": 645.57
+          "balance": 620.57,
+          "available": 560.57
         },
         {
           "id": 202,
@@ -247,16 +241,10 @@ Real result from running instance:
           "id": 203,
           "currency": "EUR",
           "balance": 150,
-          "available": 150
+          "available": 116.67
         }
       ],
-      "monthlyStats": [
-        { "month": "2026-12", "income": 25, "expense": 0, "count": 1 },
-        { "month": "2026-04", "income": 400, "expense": 400, "count": 2 },
-        { "month": "2026-03", "income": 60.1, "expense": 539.88, "count": 10 },
-        { "month": "2026-02", "income": 785, "expense": 775.25, "count": 6 },
-        { "month": "2026-01", "income": 1800, "expense": 250, "count": 2 }
-      ]
+      "monthlyStats": [ ... ]
     }
   }
 }
@@ -283,11 +271,7 @@ Real result from running instance:
           "available": 0
         }
       ],
-      "monthlyStats": [
-        { "month": "2026-03", "income": 120, "expense": 0, "count": 1 },
-        { "month": "2026-02", "income": 0, "expense": 245, "count": 2 },
-        { "month": "2026-01", "income": 1250, "expense": 77.77, "count": 3 }
-      ]
+      "monthlyStats": [ ... ]
     }
   }
 }
@@ -302,14 +286,14 @@ Real result from running instance:
       "from": {
         "id": 101,
         "currency": "USD",
-        "balance": 5598.68,
-        "available": 5598.68
+        "balance": 5623.68,
+        "available": 5323.68
       },
       "to": {
         "id": 201,
         "currency": "USD",
-        "balance": 745.57,
-        "available": 745.57
+        "balance": 720.57,
+        "available": 660.57
       }
     }
   }

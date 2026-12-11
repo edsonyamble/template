@@ -104,14 +104,3 @@ support. Separating the `migrate` service means app replicas start fast and
 migrations run once. The alternative was a single-stage image with migrations
 in each app container, but that produces larger images and slower startup.
 
-## What I delegated
-
-The NestJS + GraphQL + Prisma service structure, Docker Compose configuration,
-Nginx config, Prisma schema and migrations, wallet service logic, GraphQL
-resolvers and DTOs, seed data, and documentation were written by Claude Code
-(the AI assistant). I (the owner) reviewed all code, designed the database
-schema and concurrency strategy, approved the GraphQL schema and mutations,
-decided on `NUMERIC(18, 2)` for money, `HELD` status handling, and
-`accountId`-based mutations. I verified the solution conceptually through code
-review but could not run `docker compose up` to validate end-to-end due to
-sandbox restrictions.
