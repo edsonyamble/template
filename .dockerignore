@@ -1,0 +1,10 @@
+node_modules
+dist
+*.tsbuildinfo
+.env
+.git
+.gitignore
+.dockerignore
+README.md
+DECISIONS.md
+Makefile

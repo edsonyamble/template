@@ -1,0 +1,63 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id       Int       @id @default(autoincrement())
+  name     String    @unique
+  accounts Account[]
+
+  @@map("users")
+}
+
+model Account {
+  id       Int           @id @default(autoincrement())
+  userId   Int           @map("user_id")
+  currency String        @db.Char(3)
+  user     User          @relation(fields: [userId], references: [id])
+  outgoing Transaction[] @relation("from")
+  incoming Transaction[] @relation("to")
+
+  @@unique([userId, currency])
+  @@map("accounts")
+}
+
+model Transaction {
+  id            Int               @id @default(autoincrement())
+  accountFromId Int?              @map("account_from")
+  accountToId   Int?              @map("account_to")
+  parentId      Int?              @map("parent_id")
+  amount        Decimal           @db.Decimal(18, 2)
+  type          TransactionType
+  status        TransactionStatus @default(COMPLETED)
+  createdAt     DateTime          @map("created_at") @db.Timestamptz(3) @default(now())
+  accountFrom   Account?          @relation("from", fields: [accountFromId], references: [id])
+  accountTo     Account?          @relation("to", fields: [accountToId], references: [id])
+  parent        Transaction?      @relation("TransactionParent", fields: [parentId], references: [id])
+  children      Transaction[]     @relation("TransactionParent")
+
+  @@index([accountFromId, status, createdAt])
+  @@index([accountToId, status, createdAt])
+  @@map("transactions")
+}
+
+enum TransactionType {
+  DEPOSIT
+  WITHDRAWAL
+  TRANSFER
+
+  @@map("transaction_type")
+}
+
+enum TransactionStatus {
+  HELD
+  COMPLETED
+  FAILED
+
+  @@map("transaction_status")
+}
